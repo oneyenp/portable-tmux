@@ -1,0 +1,232 @@
+name: Build Portable Tmux EL8.10
+
+on:
+  workflow_dispatch:
+
+jobs:
+
+  build-amd64:
+
+    runs-on: ubuntu-latest
+
+    container:
+      image: quay.io/centos/centos:stream8
+      options: --privileged --pid=host
+      volumes:
+        - ${{ github.workspace }}:/workspace:rw,rshared
+
+
+    steps:
+
+      - name: Setup repositories
+        run: |
+          dnf clean all
+          dnf makecache
+
+
+      - name: Install dependencies
+        run: |
+          dnf install -y \
+            gcc \
+            make \
+            automake \
+            pkgconf-pkg-config \
+            byacc \
+            wget \
+            tar \
+            gzip \
+            bzip2 \
+            glibc-static
+
+
+      - name: Build ncurses
+        run: |
+          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
+
+          tar xzf ncurses-6.4.tar.gz
+
+          cd ncurses-6.4
+
+          ./configure \
+            --prefix=$HOME/local \
+            --with-shared \
+            --with-termlib \
+            --enable-pc-files \
+            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
+            --without-tests \
+            --without-manpages
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Build libevent
+        run: |
+          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
+
+          tar xzf libevent-2.1.12-stable.tar.gz
+
+          cd libevent-2.1.12-stable
+
+          ./configure \
+            --prefix=$HOME/local \
+            --enable-shared \
+            --disable-openssl
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Download tmux
+        run: |
+          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
+
+          tar xzf tmux-3.5a.tar.gz
+
+
+      - name: Build tmux
+        run: |
+          cd tmux-3.5a
+
+          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
+          ./configure \
+            --prefix=$HOME/local
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Bundle and upload
+        run: |
+          cd $HOME
+
+          tar -czf tmux-el8-amd64.tar.gz local
+
+          mv tmux-el8-amd64.tar.gz /workspace/
+
+          nsenter -t 1 -m -u -n -i sh -c \
+          "GH_TOKEN=${{ github.token }} gh release upload \
+          --clobber \
+          --repo warpdotdev/portable-tmux \
+          tmux-3.5a \
+          ${{ github.workspace }}/tmux-el8-amd64.tar.gz"
+
+
+
+  build-arm64:
+
+    runs-on: ubuntu-24.04-arm
+
+    container:
+      image: quay.io/centos/centos:stream8
+      options: --privileged --pid=host
+      volumes:
+        - ${{ github.workspace }}:/workspace:rw,rshared
+
+
+    steps:
+
+      - name: Setup repositories
+        run: |
+          dnf clean all
+          dnf makecache
+
+
+      - name: Install dependencies
+        run: |
+          dnf install -y \
+            gcc \
+            make \
+            automake \
+            pkgconf-pkg-config \
+            byacc \
+            wget \
+            tar \
+            gzip \
+            bzip2 \
+            glibc-static
+
+
+      - name: Build ncurses
+        run: |
+          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
+
+          tar xzf ncurses-6.4.tar.gz
+
+          cd ncurses-6.4
+
+          ./configure \
+            --prefix=$HOME/local \
+            --with-shared \
+            --with-termlib \
+            --enable-pc-files \
+            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
+            --without-tests \
+            --without-manpages
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Build libevent
+        run: |
+          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
+
+          tar xzf libevent-2.1.12-stable.tar.gz
+
+          cd libevent-2.1.12-stable
+
+          ./configure \
+            --prefix=$HOME/local \
+            --enable-shared \
+            --disable-openssl
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Download tmux
+        run: |
+          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
+
+          tar xzf tmux-3.5a.tar.gz
+
+
+      - name: Build tmux
+        run: |
+          cd tmux-3.5a
+
+          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
+          ./configure \
+            --prefix=$HOME/local
+
+          make -j$(nproc)
+          make install
+
+          cd ..
+
+
+      - name: Bundle and upload
+        run: |
+          cd $HOME
+
+          tar -czf tmux-el8-arm64.tar.gz local
+
+          mv tmux-el8-arm64.tar.gz /workspace/
+
+          nsenter -t 1 -m -u -n -i sh -c \
+          "GH_TOKEN=${{ github.token }} gh release upload \
+          --clobber \
+          --repo warpdotdev/portable-tmux \
+          tmux-3.5a \
+          ${{ github.workspace }}/tmux-el8-arm64.tar.gz"
