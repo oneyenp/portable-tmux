@@ -9,34 +9,69 @@ on:
 permissions:
   contents: read
 
+env:
+  TMUX_VERSION: 3.5a
+  NCURSES_VERSION: '6.4'
+  LIBEVENT_VERSION: 2.1.12-stable
+
 jobs:
-  build-amd64:
-    name: Build amd64 (glibc 2.17)
-    runs-on: ubuntu-latest
+  build:
+    name: Build ${{ matrix.arch }} (glibc 2.17)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            image: centos:7
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            image: arm64v8/centos:7
+    runs-on: ${{ matrix.runner }}
+
     steps:
+      - name: Download and validate sources
+        run: |
+          set -euxo pipefail
+          mkdir -p src out
+          curl -fL --retry 3 \
+            "https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz" \
+            -o "src/ncurses-${NCURSES_VERSION}.tar.gz"
+          curl -fL --retry 3 \
+            "https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz" \
+            -o "src/libevent-${LIBEVENT_VERSION}.tar.gz"
+          curl -fL --retry 3 \
+            "https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz" \
+            -o "src/tmux-${TMUX_VERSION}.tar.gz"
+          tar tzf "src/ncurses-${NCURSES_VERSION}.tar.gz" >/dev/null
+          tar tzf "src/libevent-${LIBEVENT_VERSION}.tar.gz" >/dev/null
+          tar tzf "src/tmux-${TMUX_VERSION}.tar.gz" >/dev/null
+
       - name: Build inside CentOS 7
-        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ matrix.image }}
         run: |
-          set -euo pipefail
-          mkdir -p "${GITHUB_WORKSPACE}/out"
-
+          set -euxo pipefail
           docker run --rm \
-            -v "${GITHUB_WORKSPACE}/out:/out" \
-            centos:7 \
+            -e TMUX_VERSION \
+            -e NCURSES_VERSION \
+            -e LIBEVENT_VERSION \
+            -e ARCH \
+            -v "$GITHUB_WORKSPACE/src:/src:ro" \
+            -v "$GITHUB_WORKSPACE/out:/out" \
+            "$IMAGE" \
             bash -euxo pipefail -c '
               sed -i "s/mirrorlist/#mirrorlist/g" /etc/yum.repos.d/CentOS-Base.repo
               sed -i "s|#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g" /etc/yum.repos.d/CentOS-Base.repo
-
               yum clean all
               yum makecache
-              yum install -y gcc make automake pkgconfig byacc wget tar gzip bzip2
+              yum install -y gcc make automake pkgconfig byacc tar gzip bzip2
 
               mkdir -p /build /opt/tmux
               cd /build
-
-              wget -q https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
-              tar xzf ncurses-6.4.tar.gz
-              cd ncurses-6.4
+              tar xzf /src/ncurses-${NCURSES_VERSION}.tar.gz
+              cd ncurses-${NCURSES_VERSION}
               ./configure \
                 --prefix=/opt/tmux \
                 --with-shared \
@@ -49,103 +84,31 @@ jobs:
               make install
 
               cd /build
-              wget -q https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-              tar xzf libevent-2.1.12-stable.tar.gz
-              cd libevent-2.1.12-stable
+              tar xzf /src/libevent-${LIBEVENT_VERSION}.tar.gz
+              cd libevent-${LIBEVENT_VERSION}
               ./configure --prefix=/opt/tmux --enable-shared --disable-openssl
               make -j"$(nproc)"
               make install
 
               cd /build
-              wget -q https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-              tar xzf tmux-3.5a.tar.gz
-              cd tmux-3.5a
+              tar xzf /src/tmux-${TMUX_VERSION}.tar.gz
+              cd tmux-${TMUX_VERSION}
               PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
-              CPPFLAGS=-I/opt/tmux/include \
-              LDFLAGS=-L/opt/tmux/lib \
+              CPPFLAGS="-I/opt/tmux/include" \
+              LDFLAGS="-L/opt/tmux/lib -Wl,-rpath,/opt/tmux/lib" \
                 ./configure --prefix=/opt/tmux
               make -j"$(nproc)"
               make install
 
-              LD_LIBRARY_PATH=/opt/tmux/lib /opt/tmux/bin/tmux -V
-              cd /opt
-              tar czf /out/tmux-3.5a-centos7-amd64.tar.gz tmux
-              chmod 0644 /out/tmux-3.5a-centos7-amd64.tar.gz
+              /opt/tmux/bin/tmux -V
+              ldd /opt/tmux/bin/tmux
+              tar -C /opt -czf /out/tmux-${TMUX_VERSION}-centos7-${ARCH}.tar.gz tmux
+              chmod 0644 /out/tmux-${TMUX_VERSION}-centos7-${ARCH}.tar.gz
             '
 
-      - name: Upload amd64 artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tmux-3.5a-centos7-amd64
-          path: out/tmux-3.5a-centos7-amd64.tar.gz
-          if-no-files-found: error
-
-  build-arm64:
-    name: Build arm64 (glibc 2.17)
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - name: Build inside CentOS 7 ARM64
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "${GITHUB_WORKSPACE}/out"
-
-          docker run --rm \
-            -v "${GITHUB_WORKSPACE}/out:/out" \
-            arm64v8/centos:7 \
-            bash -euxo pipefail -c '
-              sed -i "s/mirrorlist/#mirrorlist/g" /etc/yum.repos.d/CentOS-Base.repo
-              sed -i "s|#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g" /etc/yum.repos.d/CentOS-Base.repo
-
-              yum clean all
-              yum makecache
-              yum install -y gcc make automake pkgconfig byacc wget tar gzip bzip2
-
-              mkdir -p /build /opt/tmux
-              cd /build
-
-              wget -q https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
-              tar xzf ncurses-6.4.tar.gz
-              cd ncurses-6.4
-              ./configure \
-                --prefix=/opt/tmux \
-                --with-shared \
-                --with-termlib \
-                --enable-pc-files \
-                --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
-                --without-tests \
-                --without-manpages
-              make -j"$(nproc)"
-              make install
-
-              cd /build
-              wget -q https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-              tar xzf libevent-2.1.12-stable.tar.gz
-              cd libevent-2.1.12-stable
-              ./configure --prefix=/opt/tmux --enable-shared --disable-openssl
-              make -j"$(nproc)"
-              make install
-
-              cd /build
-              wget -q https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-              tar xzf tmux-3.5a.tar.gz
-              cd tmux-3.5a
-              PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
-              CPPFLAGS=-I/opt/tmux/include \
-              LDFLAGS=-L/opt/tmux/lib \
-                ./configure --prefix=/opt/tmux
-              make -j"$(nproc)"
-              make install
-
-              LD_LIBRARY_PATH=/opt/tmux/lib /opt/tmux/bin/tmux -V
-              cd /opt
-              tar czf /out/tmux-3.5a-centos7-arm64.tar.gz tmux
-              chmod 0644 /out/tmux-3.5a-centos7-arm64.tar.gz
-            '
-
-      - name: Upload arm64 artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tmux-3.5a-centos7-arm64
-          path: out/tmux-3.5a-centos7-arm64.tar.gz
+          name: tmux-${{ env.TMUX_VERSION }}-centos7-${{ matrix.arch }}
+          path: out/tmux-${{ env.TMUX_VERSION }}-centos7-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
