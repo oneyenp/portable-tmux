@@ -15,176 +15,90 @@ env:
   LIBEVENT_VERSION: 2.1.12-stable
 
 jobs:
-  build-amd64:
-    name: Build EL8 amd64
-    runs-on: ubuntu-latest
-    container:
-      image: almalinux:8
+  build:
+    name: Build EL8 ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
 
     steps:
-      - name: Install build dependencies
+      - name: Build in AlmaLinux 8
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euxo pipefail
-          dnf clean all
-          dnf makecache
-          dnf install -y \
-            gcc \
-            make \
-            automake \
-            pkgconf-pkg-config \
-            byacc \
-            wget \
-            tar \
-            gzip \
-            bzip2
+          docker run --rm \
+            -e TMUX_VERSION \
+            -e NCURSES_VERSION \
+            -e LIBEVENT_VERSION \
+            -e ARCH \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            almalinux:8 \
+            bash -euxo pipefail -c '
+              dnf clean all
+              dnf makecache
+              dnf install -y \
+                gcc \
+                make \
+                automake \
+                pkgconf-pkg-config \
+                byacc \
+                wget \
+                tar \
+                gzip \
+                bzip2
 
-      - name: Build ncurses
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
-          tar xzf ncurses-${NCURSES_VERSION}.tar.gz
-          cd ncurses-${NCURSES_VERSION}
-          ./configure \
-            --prefix=/opt/tmux \
-            --with-shared \
-            --with-termlib \
-            --enable-pc-files \
-            --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
-            --without-tests \
-            --without-manpages
-          make -j"$(nproc)"
-          make install
+              cd /tmp
+              wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
+              tar xzf ncurses-${NCURSES_VERSION}.tar.gz
+              cd ncurses-${NCURSES_VERSION}
+              ./configure \
+                --prefix=/opt/tmux \
+                --with-shared \
+                --with-termlib \
+                --enable-pc-files \
+                --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
+                --without-tests \
+                --without-manpages
+              make -j"$(nproc)"
+              make install
 
-      - name: Build libevent
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
-          tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
-          cd libevent-${LIBEVENT_VERSION}
-          ./configure \
-            --prefix=/opt/tmux \
-            --enable-shared \
-            --disable-openssl
-          make -j"$(nproc)"
-          make install
+              cd /tmp
+              wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
+              tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
+              cd libevent-${LIBEVENT_VERSION}
+              ./configure \
+                --prefix=/opt/tmux \
+                --enable-shared \
+                --disable-openssl
+              make -j"$(nproc)"
+              make install
 
-      - name: Build tmux
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
-          tar xzf tmux-${TMUX_VERSION}.tar.gz
-          cd tmux-${TMUX_VERSION}
-          PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
-          CPPFLAGS='-I/opt/tmux/include' \
-          LDFLAGS='-L/opt/tmux/lib -Wl,-rpath,$ORIGIN/../lib' \
-            ./configure --prefix=/opt/tmux
-          make -j"$(nproc)"
-          make install
+              cd /tmp
+              wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
+              tar xzf tmux-${TMUX_VERSION}.tar.gz
+              cd tmux-${TMUX_VERSION}
+              PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
+              CPPFLAGS="-I/opt/tmux/include" \
+              LDFLAGS="-L/opt/tmux/lib -Wl,-rpath,/opt/tmux/lib" \
+                ./configure --prefix=/opt/tmux
+              make -j"$(nproc)"
+              make install
 
-      - name: Verify build
-        run: |
-          set -euxo pipefail
-          /opt/tmux/bin/tmux -V
-          ldd /opt/tmux/bin/tmux
-
-      - name: Bundle artifact
-        run: |
-          set -euxo pipefail
-          tar -C /opt -czf "$GITHUB_WORKSPACE/tmux-el8-amd64.tar.gz" tmux
+              /opt/tmux/bin/tmux -V
+              ldd /opt/tmux/bin/tmux
+              tar -C /opt -czf /workspace/tmux-el8-${ARCH}.tar.gz tmux
+            '
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tmux-el8-amd64
-          path: tmux-el8-amd64.tar.gz
-          if-no-files-found: error
-
-  build-arm64:
-    name: Build EL8 arm64
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: almalinux:8
-
-    steps:
-      - name: Install build dependencies
-        run: |
-          set -euxo pipefail
-          dnf clean all
-          dnf makecache
-          dnf install -y \
-            gcc \
-            make \
-            automake \
-            pkgconf-pkg-config \
-            byacc \
-            wget \
-            tar \
-            gzip \
-            bzip2
-
-      - name: Build ncurses
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
-          tar xzf ncurses-${NCURSES_VERSION}.tar.gz
-          cd ncurses-${NCURSES_VERSION}
-          ./configure \
-            --prefix=/opt/tmux \
-            --with-shared \
-            --with-termlib \
-            --enable-pc-files \
-            --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
-            --without-tests \
-            --without-manpages
-          make -j"$(nproc)"
-          make install
-
-      - name: Build libevent
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
-          tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
-          cd libevent-${LIBEVENT_VERSION}
-          ./configure \
-            --prefix=/opt/tmux \
-            --enable-shared \
-            --disable-openssl
-          make -j"$(nproc)"
-          make install
-
-      - name: Build tmux
-        run: |
-          set -euxo pipefail
-          cd /tmp
-          wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
-          tar xzf tmux-${TMUX_VERSION}.tar.gz
-          cd tmux-${TMUX_VERSION}
-          PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
-          CPPFLAGS='-I/opt/tmux/include' \
-          LDFLAGS='-L/opt/tmux/lib -Wl,-rpath,$ORIGIN/../lib' \
-            ./configure --prefix=/opt/tmux
-          make -j"$(nproc)"
-          make install
-
-      - name: Verify build
-        run: |
-          set -euxo pipefail
-          /opt/tmux/bin/tmux -V
-          ldd /opt/tmux/bin/tmux
-
-      - name: Bundle artifact
-        run: |
-          set -euxo pipefail
-          tar -C /opt -czf "$GITHUB_WORKSPACE/tmux-el8-arm64.tar.gz" tmux
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tmux-el8-arm64
-          path: tmux-el8-arm64.tar.gz
+          name: tmux-el8-${{ matrix.arch }}
+          path: tmux-el8-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
