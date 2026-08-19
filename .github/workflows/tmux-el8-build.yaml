@@ -1,31 +1,32 @@
-name: Build Portable Tmux EL8.10
+name: Build Portable Tmux EL8
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/tmux-el8-build.yaml'
+
+permissions:
+  contents: read
+
+env:
+  TMUX_VERSION: 3.5a
+  NCURSES_VERSION: '6.4'
+  LIBEVENT_VERSION: 2.1.12-stable
 
 jobs:
-
   build-amd64:
-
+    name: Build EL8 amd64
     runs-on: ubuntu-latest
-
     container:
       image: quay.io/centos/centos:stream8
-      options: --privileged --pid=host
-      volumes:
-        - ${{ github.workspace }}:/workspace:rw,rshared
-
 
     steps:
-
-      - name: Setup repositories
+      - name: Install build dependencies
         run: |
+          set -euxo pipefail
           dnf clean all
           dnf makecache
-
-
-      - name: Install dependencies
-        run: |
           dnf install -y \
             gcc \
             make \
@@ -35,111 +36,84 @@ jobs:
             wget \
             tar \
             gzip \
-            bzip2 \
-            glibc-static
-
+            bzip2
 
       - name: Build ncurses
         run: |
-          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
-
-          tar xzf ncurses-6.4.tar.gz
-
-          cd ncurses-6.4
-
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
+          tar xzf ncurses-${NCURSES_VERSION}.tar.gz
+          cd ncurses-${NCURSES_VERSION}
           ./configure \
-            --prefix=$HOME/local \
+            --prefix=/opt/tmux \
             --with-shared \
             --with-termlib \
             --enable-pc-files \
-            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
+            --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
             --without-tests \
             --without-manpages
-
-          make -j$(nproc)
+          make -j"$(nproc)"
           make install
-
-          cd ..
-
 
       - name: Build libevent
         run: |
-          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-
-          tar xzf libevent-2.1.12-stable.tar.gz
-
-          cd libevent-2.1.12-stable
-
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
+          tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
+          cd libevent-${LIBEVENT_VERSION}
           ./configure \
-            --prefix=$HOME/local \
+            --prefix=/opt/tmux \
             --enable-shared \
             --disable-openssl
-
-          make -j$(nproc)
+          make -j"$(nproc)"
           make install
-
-          cd ..
-
-
-      - name: Download tmux
-        run: |
-          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-
-          tar xzf tmux-3.5a.tar.gz
-
 
       - name: Build tmux
         run: |
-          cd tmux-3.5a
-
-          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
-          ./configure \
-            --prefix=$HOME/local
-
-          make -j$(nproc)
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
+          tar xzf tmux-${TMUX_VERSION}.tar.gz
+          cd tmux-${TMUX_VERSION}
+          PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
+          CPPFLAGS='-I/opt/tmux/include' \
+          LDFLAGS='-L/opt/tmux/lib -Wl,-rpath,$ORIGIN/../lib' \
+            ./configure --prefix=/opt/tmux
+          make -j"$(nproc)"
           make install
 
-          cd ..
-
-
-      - name: Bundle and upload
+      - name: Verify build
         run: |
-          cd $HOME
+          set -euxo pipefail
+          /opt/tmux/bin/tmux -V
+          ldd /opt/tmux/bin/tmux
 
-          tar -czf tmux-el8-amd64.tar.gz local
+      - name: Bundle artifact
+        run: |
+          set -euxo pipefail
+          tar -C /opt -czf "$GITHUB_WORKSPACE/tmux-el8-amd64.tar.gz" tmux
 
-          mv tmux-el8-amd64.tar.gz /workspace/
-
-          nsenter -t 1 -m -u -n -i sh -c \
-          "GH_TOKEN=${{ github.token }} gh release upload \
-          --clobber \
-          --repo warpdotdev/portable-tmux \
-          tmux-3.5a \
-          ${{ github.workspace }}/tmux-el8-amd64.tar.gz"
-
-
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmux-el8-amd64
+          path: tmux-el8-amd64.tar.gz
+          if-no-files-found: error
 
   build-arm64:
-
+    name: Build EL8 arm64
     runs-on: ubuntu-24.04-arm
-
     container:
       image: quay.io/centos/centos:stream8
-      options: --privileged --pid=host
-      volumes:
-        - ${{ github.workspace }}:/workspace:rw,rshared
-
 
     steps:
-
-      - name: Setup repositories
+      - name: Install build dependencies
         run: |
+          set -euxo pipefail
           dnf clean all
           dnf makecache
-
-
-      - name: Install dependencies
-        run: |
           dnf install -y \
             gcc \
             make \
@@ -149,84 +123,68 @@ jobs:
             wget \
             tar \
             gzip \
-            bzip2 \
-            glibc-static
-
+            bzip2
 
       - name: Build ncurses
         run: |
-          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
-
-          tar xzf ncurses-6.4.tar.gz
-
-          cd ncurses-6.4
-
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
+          tar xzf ncurses-${NCURSES_VERSION}.tar.gz
+          cd ncurses-${NCURSES_VERSION}
           ./configure \
-            --prefix=$HOME/local \
+            --prefix=/opt/tmux \
             --with-shared \
             --with-termlib \
             --enable-pc-files \
-            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
+            --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
             --without-tests \
             --without-manpages
-
-          make -j$(nproc)
+          make -j"$(nproc)"
           make install
-
-          cd ..
-
 
       - name: Build libevent
         run: |
-          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-
-          tar xzf libevent-2.1.12-stable.tar.gz
-
-          cd libevent-2.1.12-stable
-
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
+          tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
+          cd libevent-${LIBEVENT_VERSION}
           ./configure \
-            --prefix=$HOME/local \
+            --prefix=/opt/tmux \
             --enable-shared \
             --disable-openssl
-
-          make -j$(nproc)
+          make -j"$(nproc)"
           make install
-
-          cd ..
-
-
-      - name: Download tmux
-        run: |
-          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-
-          tar xzf tmux-3.5a.tar.gz
-
 
       - name: Build tmux
         run: |
-          cd tmux-3.5a
-
-          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
-          ./configure \
-            --prefix=$HOME/local
-
-          make -j$(nproc)
+          set -euxo pipefail
+          cd /tmp
+          wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
+          tar xzf tmux-${TMUX_VERSION}.tar.gz
+          cd tmux-${TMUX_VERSION}
+          PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
+          CPPFLAGS='-I/opt/tmux/include' \
+          LDFLAGS='-L/opt/tmux/lib -Wl,-rpath,$ORIGIN/../lib' \
+            ./configure --prefix=/opt/tmux
+          make -j"$(nproc)"
           make install
 
-          cd ..
-
-
-      - name: Bundle and upload
+      - name: Verify build
         run: |
-          cd $HOME
+          set -euxo pipefail
+          /opt/tmux/bin/tmux -V
+          ldd /opt/tmux/bin/tmux
 
-          tar -czf tmux-el8-arm64.tar.gz local
+      - name: Bundle artifact
+        run: |
+          set -euxo pipefail
+          tar -C /opt -czf "$GITHUB_WORKSPACE/tmux-el8-arm64.tar.gz" tmux
 
-          mv tmux-el8-arm64.tar.gz /workspace/
-
-          nsenter -t 1 -m -u -n -i sh -c \
-          "GH_TOKEN=${{ github.token }} gh release upload \
-          --clobber \
-          --repo warpdotdev/portable-tmux \
-          tmux-3.5a \
-          ${{ github.workspace }}/tmux-el8-arm64.tar.gz"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmux-el8-arm64
+          path: tmux-el8-arm64.tar.gz
+          if-no-files-found: error
