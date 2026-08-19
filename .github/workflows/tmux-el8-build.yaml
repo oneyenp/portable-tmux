@@ -19,7 +19,7 @@ jobs:
     name: Build EL8 amd64
     runs-on: ubuntu-latest
     container:
-      image: quay.io/centos/centos:stream8
+      image: almalinux:8
 
     steps:
       - name: Install build dependencies
@@ -106,7 +106,7 @@ jobs:
     name: Build EL8 arm64
     runs-on: ubuntu-24.04-arm
     container:
-      image: quay.io/centos/centos:stream8
+      image: almalinux:8
 
     steps:
       - name: Install build dependencies
