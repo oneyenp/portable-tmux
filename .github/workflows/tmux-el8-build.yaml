@@ -1,232 +1,104 @@
-name: Build Portable Tmux EL8.10
+name: Build Portable Tmux EL8
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/tmux-el8-build.yaml'
+
+permissions:
+  contents: read
+
+env:
+  TMUX_VERSION: 3.5a
+  NCURSES_VERSION: '6.4'
+  LIBEVENT_VERSION: 2.1.12-stable
 
 jobs:
-
-  build-amd64:
-
-    runs-on: ubuntu-latest
-
-    container:
-      image: quay.io/centos/centos:stream8
-      options: --privileged --pid=host
-      volumes:
-        - ${{ github.workspace }}:/workspace:rw,rshared
-
-
-    steps:
-
-      - name: Setup repositories
-        run: |
-          dnf clean all
-          dnf makecache
-
-
-      - name: Install dependencies
-        run: |
-          dnf install -y \
-            gcc \
-            make \
-            automake \
-            pkgconf-pkg-config \
-            byacc \
-            wget \
-            tar \
-            gzip \
-            bzip2 \
-            glibc-static
-
-
-      - name: Build ncurses
-        run: |
-          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
-
-          tar xzf ncurses-6.4.tar.gz
-
-          cd ncurses-6.4
-
-          ./configure \
-            --prefix=$HOME/local \
-            --with-shared \
-            --with-termlib \
-            --enable-pc-files \
-            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
-            --without-tests \
-            --without-manpages
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Build libevent
-        run: |
-          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-
-          tar xzf libevent-2.1.12-stable.tar.gz
-
-          cd libevent-2.1.12-stable
-
-          ./configure \
-            --prefix=$HOME/local \
-            --enable-shared \
-            --disable-openssl
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Download tmux
-        run: |
-          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-
-          tar xzf tmux-3.5a.tar.gz
-
-
-      - name: Build tmux
-        run: |
-          cd tmux-3.5a
-
-          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
-          ./configure \
-            --prefix=$HOME/local
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Bundle and upload
-        run: |
-          cd $HOME
-
-          tar -czf tmux-el8-amd64.tar.gz local
-
-          mv tmux-el8-amd64.tar.gz /workspace/
-
-          nsenter -t 1 -m -u -n -i sh -c \
-          "GH_TOKEN=${{ github.token }} gh release upload \
-          --clobber \
-          --repo warpdotdev/portable-tmux \
-          tmux-3.5a \
-          ${{ github.workspace }}/tmux-el8-amd64.tar.gz"
-
-
-
-  build-arm64:
-
-    runs-on: ubuntu-24.04-arm
-
-    container:
-      image: quay.io/centos/centos:stream8
-      options: --privileged --pid=host
-      volumes:
-        - ${{ github.workspace }}:/workspace:rw,rshared
-
+  build:
+    name: Build EL8 ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
 
     steps:
-
-      - name: Setup repositories
+      - name: Build in AlmaLinux 8
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          dnf clean all
-          dnf makecache
+          set -euxo pipefail
+          docker run --rm \
+            -e TMUX_VERSION \
+            -e NCURSES_VERSION \
+            -e LIBEVENT_VERSION \
+            -e ARCH \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            almalinux:8 \
+            bash -euxo pipefail -c '
+              dnf clean all
+              dnf makecache
+              dnf install -y \
+                gcc \
+                make \
+                automake \
+                pkgconf-pkg-config \
+                byacc \
+                wget \
+                tar \
+                gzip \
+                bzip2
 
+              cd /tmp
+              wget -q https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz
+              tar xzf ncurses-${NCURSES_VERSION}.tar.gz
+              cd ncurses-${NCURSES_VERSION}
+              ./configure \
+                --prefix=/opt/tmux \
+                --with-shared \
+                --with-termlib \
+                --enable-pc-files \
+                --with-pkg-config-libdir=/opt/tmux/lib/pkgconfig \
+                --without-tests \
+                --without-manpages
+              make -j"$(nproc)"
+              make install
 
-      - name: Install dependencies
-        run: |
-          dnf install -y \
-            gcc \
-            make \
-            automake \
-            pkgconf-pkg-config \
-            byacc \
-            wget \
-            tar \
-            gzip \
-            bzip2 \
-            glibc-static
+              cd /tmp
+              wget -q https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz
+              tar xzf libevent-${LIBEVENT_VERSION}.tar.gz
+              cd libevent-${LIBEVENT_VERSION}
+              ./configure \
+                --prefix=/opt/tmux \
+                --enable-shared \
+                --disable-openssl
+              make -j"$(nproc)"
+              make install
 
+              cd /tmp
+              wget -q https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz
+              tar xzf tmux-${TMUX_VERSION}.tar.gz
+              cd tmux-${TMUX_VERSION}
+              PKG_CONFIG_PATH=/opt/tmux/lib/pkgconfig \
+              CPPFLAGS="-I/opt/tmux/include" \
+              LDFLAGS="-L/opt/tmux/lib -Wl,-rpath,/opt/tmux/lib" \
+                ./configure --prefix=/opt/tmux
+              make -j"$(nproc)"
+              make install
 
-      - name: Build ncurses
-        run: |
-          wget https://invisible-mirror.net/archives/ncurses/ncurses-6.4.tar.gz
+              /opt/tmux/bin/tmux -V
+              ldd /opt/tmux/bin/tmux
+              tar -C /opt -czf /workspace/tmux-el8-${ARCH}.tar.gz tmux
+            '
 
-          tar xzf ncurses-6.4.tar.gz
-
-          cd ncurses-6.4
-
-          ./configure \
-            --prefix=$HOME/local \
-            --with-shared \
-            --with-termlib \
-            --enable-pc-files \
-            --with-pkg-config-libdir=$HOME/local/lib/pkgconfig \
-            --without-tests \
-            --without-manpages
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Build libevent
-        run: |
-          wget https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
-
-          tar xzf libevent-2.1.12-stable.tar.gz
-
-          cd libevent-2.1.12-stable
-
-          ./configure \
-            --prefix=$HOME/local \
-            --enable-shared \
-            --disable-openssl
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Download tmux
-        run: |
-          wget https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
-
-          tar xzf tmux-3.5a.tar.gz
-
-
-      - name: Build tmux
-        run: |
-          cd tmux-3.5a
-
-          PKG_CONFIG_PATH=$HOME/local/lib/pkgconfig \
-          ./configure \
-            --prefix=$HOME/local
-
-          make -j$(nproc)
-          make install
-
-          cd ..
-
-
-      - name: Bundle and upload
-        run: |
-          cd $HOME
-
-          tar -czf tmux-el8-arm64.tar.gz local
-
-          mv tmux-el8-arm64.tar.gz /workspace/
-
-          nsenter -t 1 -m -u -n -i sh -c \
-          "GH_TOKEN=${{ github.token }} gh release upload \
-          --clobber \
-          --repo warpdotdev/portable-tmux \
-          tmux-3.5a \
-          ${{ github.workspace }}/tmux-el8-arm64.tar.gz"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmux-el8-${{ matrix.arch }}
+          path: tmux-el8-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
