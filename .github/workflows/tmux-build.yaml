@@ -15,19 +15,9 @@ env:
   LIBEVENT_VERSION: 2.1.12-stable
 
 jobs:
-  build:
-    name: Build ${{ matrix.arch }} (glibc 2.17)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-            image: centos:7
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            image: arm64v8/centos:7
-    runs-on: ${{ matrix.runner }}
+  build-amd64:
+    name: Build amd64 (glibc 2.17)
+    runs-on: ubuntu-latest
 
     steps:
       - name: Download and validate sources
@@ -48,19 +38,16 @@ jobs:
           tar tzf "src/tmux-${TMUX_VERSION}.tar.gz" >/dev/null
 
       - name: Build inside CentOS 7
-        env:
-          ARCH: ${{ matrix.arch }}
-          IMAGE: ${{ matrix.image }}
         run: |
           set -euxo pipefail
           docker run --rm \
             -e TMUX_VERSION \
             -e NCURSES_VERSION \
             -e LIBEVENT_VERSION \
-            -e ARCH \
+            -e ARCH=amd64 \
             -v "$GITHUB_WORKSPACE/src:/src:ro" \
             -v "$GITHUB_WORKSPACE/out:/out" \
-            "$IMAGE" \
+            centos:7 \
             bash -euxo pipefail -c '
               sed -i "s/mirrorlist/#mirrorlist/g" /etc/yum.repos.d/CentOS-Base.repo
               sed -i "s|#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g" /etc/yum.repos.d/CentOS-Base.repo
@@ -109,6 +96,6 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tmux-${{ env.TMUX_VERSION }}-centos7-${{ matrix.arch }}
-          path: out/tmux-${{ env.TMUX_VERSION }}-centos7-${{ matrix.arch }}.tar.gz
+          name: tmux-${{ env.TMUX_VERSION }}-centos7-amd64
+          path: out/tmux-${{ env.TMUX_VERSION }}-centos7-amd64.tar.gz
           if-no-files-found: error
